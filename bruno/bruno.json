@@ -1,0 +1,6 @@
+{
+  "version": "1",
+  "name": "HotDrop (CQRS + Event Sourcing)",
+  "type": "collection",
+  "ignore": ["node_modules", ".git"]
+}

@@ -1,0 +1,23 @@
+meta {
+  name: Cancel order
+  type: http
+  seq: 9
+}
+
+post {
+  url: {{baseUrl}}/api/v1/orders/{{orderId}}/cancel
+  body: none
+  auth: none
+}
+
+headers {
+  X-User-Id: {{userId}}
+}
+
+docs {
+  Cancellation is allowed only before the kitchen starts preparing (domain policy).
+  Against an order already ACCEPTED/COMPLETED it returns 409 by design. order-service
+  appends OrderCancellationRequested to the stream; the process manager then dispatches the
+  compensations (void hold + release portions → CANCELLED). To see it, place a fresh order
+  and cancel it immediately — not as part of the happy-path runner.
+}

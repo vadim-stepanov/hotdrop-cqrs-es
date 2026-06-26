@@ -1,0 +1,76 @@
+# Self-contained local infra (CQRS + Event Sourcing). Host ports are OFFSET so other local
+# stacks can run alongside this one.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: hotdrop
+      POSTGRES_USER: hotdrop
+      POSTGRES_PASSWORD: dev
+    # Host port 5452 (offset so other local stacks can coexist). CRUD contexts ONLY
+    # (kitchen/payment/dispatch/ratings); the order is event-sourced (EventStoreDB write +
+    # MongoDB read) and has no Postgres database.
+    ports: ["5452:5432"]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hotdrop -d hotdrop"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  eventstoredb:
+    # Order event store (source of truth for the order aggregate). Single-node, insecure dev
+    # mode. The gRPC client connects on the unified 2113 port → esdb://localhost:2114?tls=false.
+    image: eventstore/eventstore:24.10.0-bookworm-slim
+    environment:
+      EVENTSTORE_CLUSTER_SIZE: 1
+      EVENTSTORE_RUN_PROJECTIONS: All
+      EVENTSTORE_START_STANDARD_PROJECTIONS: "true"
+      EVENTSTORE_INSECURE: "true"
+      EVENTSTORE_ENABLE_ATOM_PUB_OVER_HTTP: "true"
+    ports: ["2114:2113"]
+    volumes:
+      - eventstore-data:/var/lib/eventstore
+
+  mongodb:
+    # Read-model store (CQRS query side): denormalized order status/history + drops browse.
+    image: mongo:7
+    ports: ["27018:27017"]
+    volumes:
+      - mongo-data:/data/db
+
+  kafka:
+    image: apache/kafka:3.8.0
+    # Single-node KRaft (no ZooKeeper) — process-manager commands + participant results.
+    # Dual listener: INTERNAL (localhost:9092) for in-container tooling (kafka-topics.sh in
+    # kafka:init), EXTERNAL (localhost:9094, offset so other local stacks coexist) for host clients (the
+    # services). A single advertised listener breaks in-container clients once the host port is
+    # offset, so both are advertised explicitly.
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://localhost:9092,EXTERNAL://localhost:9094
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    ports: ["9094:9094"]
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.60
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    # UI 16688; OTLP 4329 (http) / 4326 (grpc) — offset from the defaults so other local stacks coexist.
+    ports: ["16688:16686", "4329:4318", "4326:4317"]
+
+volumes:
+  postgres-data:
+  eventstore-data:
+  mongo-data:
